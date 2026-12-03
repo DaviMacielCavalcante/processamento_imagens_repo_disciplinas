@@ -24,7 +24,7 @@ Montada a partir dos metadados oficiais do DOI. O registro lista Simon Thomas du
 ### Conteúdo
 
 - 290 lâminas de pele coradas com H&E: carcinoma basocelular (140), espinocelular (60) e intraepidérmico (90).
-- Imagens em TIF (RGB, comprimidas em LZW) e máscaras em PNG (RGB, uma cor por classe), marcadas à mão em 12 classes. A legenda de cores está em `data/12_class_Palette.tif`.
+- Imagens em TIF (RGB, comprimidas em LZW) e máscaras em PNG (RGB, uma cor por classe), marcadas à mão em 12 classes. Uma exceção: a imagem da lâmina `BCC_3` vem com 4 canais (RGBA), com a transparência em 255 em todos os pixels. O canal extra não carrega informação e é descartado na leitura (`[..., :3]`). A legenda de cores está em `data/12_class_Palette.tif`.
 - A divisão em treino, validação e teste já vem pronta, separada por lâmina, e é a mesma usada no artigo original: 231 lâminas de treino (`data/train_files.txt`), 28 de validação (`data/validation_files.txt`) e 31 de teste (`data/test_files.txt`).
 
 Estrutura depois de extrair (só as pastas usadas no projeto):

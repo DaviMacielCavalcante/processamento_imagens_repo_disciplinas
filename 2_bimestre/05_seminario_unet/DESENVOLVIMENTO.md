@@ -143,6 +143,18 @@ A conferência faz o caminho de volta: `PALETA[classes]` reconstrói a máscara 
   - O lote de 8 coube na GPU durante o treino: cerca de 5,5 GB em uso, de 8 GB.
 - Depois deste teste, o modelo e o otimizador precisam ser recriados antes do treino de verdade, porque a rede decorou o lote.
 
+## 03/12/2026
+
+### 21. Lâmina com 4 canais (`BCC_3`)
+
+- **Problema encontrado:** na primeira época completa, o `Dataset` falhou na normalização porque uma imagem chegou com 4 canais. Conferidas as 290 lâminas, só a `BCC_3` (`train[18]`) vem como RGBA, e o canal de transparência vale 255 em todos os pixels.
+- **Correção:** a `load_images_list` lê as imagens com `io.imread(...)[..., :3]`, que descarta o canal extra e não muda nada nas lâminas RGB.
+
+### 22. Uma época de treino (`train_one_epoch`)
+
+- **Teste:** `train_one_epoch(model, train_loader, optimizer, loss_fn, device)` com o modelo e o otimizador recriados do zero. A função percorre os 29 lotes, leva cada um para a GPU, faz o passo de treino e devolve a perda média da época.
+- **Resultado:** a época passou pelas 231 lâminas sem erro, em **8 segundos** (3,48 lotes por segundo), com perda média de **3,62**. A média inclui os primeiros lotes, quando a rede ainda chutava, por isso fica perto do valor inicial; a queda aparece de uma época para a outra.
+
 ### Medição preliminar: carregar o conjunto de treino
 
 Feita fora do notebook, para planejar o próximo passo.
