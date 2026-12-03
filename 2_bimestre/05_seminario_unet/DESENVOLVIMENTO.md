@@ -59,6 +59,90 @@ A conferência faz o caminho de volta: `PALETA[classes]` reconstrói a máscara 
 - **Teste:** `random_cut(train[200][0], train[200][1])`, com a lâmina `IEC_3` (386 × 281), que tem os dois lados menores que 512. A imagem é completada com 255 (branco do vidro) e as classes com 0 (fundo), embaixo e à direita.
 - **Resultado:** imagem `(512, 512, 3)` e classes `(512, 512)`.
 
+### 10. Sorteio da posição e recorte (teste fora da função)
+
+- **Teste:** com a lâmina `BCC_70` (`train[175]`, 276 × 630) já preenchida, 5 sorteios de `y` e `x` com `rng.integers(0, tamanho - 512 + 1)` e o mesmo fatiamento `[y : y + 512, x : x + 512]` na imagem e nas classes.
+- **Resultado:**
+  - depois do preenchimento, a lâmina ficou com `(512, 630)`;
+  - o `y` foi sempre 0, porque a altura é exatamente 512 e só existe uma posição vertical;
+  - o `x` variou dentro da faixa possível, de 0 a 118 (saíram 50, 103, 114, 34 e 13);
+  - todos os recortes saíram com `(512, 512, 3)` e `(512, 512)`.
+
+## 28/11/2026
+
+### 11. Recorte aleatório completo (`random_cut`)
+
+- **Teste:** a função agora preenche, sorteia a posição com o `rng` recebido como parâmetro e recorta a imagem e as classes com a mesma fatia de `cutsize`. Foi chamada 3 vezes com a `BCC_70` (`train[175]`), e cada recorte foi desenhado com a lâmina, a máscara e a sobreposição.
+- **Resultado:**
+  - os três recortes saíram em posições horizontais diferentes;
+  - a borda completada aparece embaixo, branca na lâmina e preta (fundo) na máscara;
+  - na sobreposição, a máscara continua encaixada no tecido: os ninhos de carcinoma basocelular caem sobre as estruturas arredondadas da lâmina.
+
+### 12. Classe do `Dataset` (estrutura e `__len__`)
+
+- **Teste:** a classe herda de `torch.utils.data.Dataset`; o `__init__` guarda os pares, o `rng` e o `cutsize`, e o `__len__` devolve o número de pares. Criada com os pares de treino.
+- **Resultado:** `len(dataset)` deu **231**.
+
+### 13. `__getitem__` do `Dataset`
+
+- **Teste:** `dataset[175]` (`BCC_70`). O método pega o par, passa pela `random_cut` e converte os recortes em tensores: imagem com `permute(2, 0, 1)` e `.float() / 255`; classes com `.long()`.
+- **Resultado:**
+  - imagem: `torch.Size([3, 512, 512])`, `torch.float32`, valores de 0,0235 a 1,0 (o 1,0 vem da borda branca completada);
+  - classes: `torch.Size([512, 512])`, `torch.int64`, valores `[0, 1, 2, 3, 4, 8, 9, 10, 11]`, exatamente as classes presentes na `BCC_70`.
+- As classes 10 (SCC) e 11 (IEC) numa lâmina de carcinoma basocelular vêm da própria marcação do dataset, não da conversão: esses pixels têm exatamente as cores da paleta. A `BCC_70` tem uma região de IEC (cerca de 6 mil pixels) e só 8 pixels de SCC.
+
+### 14. Normalização ImageNet no `Dataset`
+
+- **Teste:** no `__init__`, a média e o desvio de cada canal vêm de `smp.encoders.get_preprocessing_params("resnet34")`, no formato `(3, 1, 1)`. No `__getitem__`, depois do `/ 255`, a imagem passa por `(valor - média) / desvio`. Testado com `dataset[175]` (`BCC_70`).
+- **Resultado:** imagem de **-1,93 a 2,64**, com o mesmo formato e tipo de antes; classes inalteradas.
+- Os dois extremos batem com a conta:
+  - o máximo vem do branco da borda no canal azul: `(1 - 0,406) / 0,225 = 2,64`;
+  - o mínimo vem do valor mais escuro da lâmina (6/255 ≈ 0,0235) no canal verde: `(0,0235 - 0,456) / 0,224 = -1,93`.
+
+### 15. `DataLoader` do treino
+
+- **Teste:** `DataLoader(dataset, batch_size=8, shuffle=True, num_workers=0)` e o primeiro lote com `next(iter(train_loader))`.
+  - `num_workers=0`: os dados já estão na memória, e com processos paralelos cada um receberia uma cópia do `rng` no mesmo estado, gerando recortes repetidos.
+- **Resultado:**
+  - imagens: `torch.Size([8, 3, 512, 512])`;
+  - classes: `torch.Size([8, 512, 512])`;
+  - `len(train_loader)` deu **29**: 28 lotes de 8 e um último de 7.
+
+## 30/11/2026
+
+### 16. `Dataset` de validação (lâmina inteira)
+
+- **Decisão:** avaliar cada lâmina inteira, sem recorte nem sorteio, para a nota de validação não variar com a posição do recorte. Medido antes: a maior lâmina de validação e teste (`IEC_61`) usa 1,83 GB da GPU para passar pela U-Net.
+- **Teste:** `SkinHistologyValidation(validation)[2]` (`IEC_61`, 2368 × 1855). O `__getitem__` completa cada lado até o próximo múltiplo de 32 (255 na imagem, 0 nas classes, com as mesmas faltas nas duas), aplica a mesma normalização do treino e devolve também o tamanho original.
+- **Resultado:**
+  - imagem: `torch.Size([3, 2368, 1856])`;
+  - classes: `torch.Size([2368, 1856])`;
+  - tamanho original: `(2368, 1855)`, usado depois para cortar a previsão de volta antes de calcular a nota.
+
+### 17. `DataLoader` da validação
+
+- **Teste:** `DataLoader(validation_dataset, batch_size=1, shuffle=False, num_workers=0)` e o primeiro lote com `next(iter(validation_loader))`. Uma lâmina por lote, porque as lâminas têm tamanhos diferentes e não podem ser empilhadas; sem embaralhar, porque a ordem não importa na avaliação.
+- **Resultado:** primeiro lote com a `IEC_32` (1670 × 1273): imagem `(1, 3, 1696, 1280)`, classes `(1, 1696, 1280)` e o tamanho original como `[tensor([1670]), tensor([1273])]`; 28 lotes no total. A célula de teste foi apagada depois.
+
+### 18. Modelo
+
+- **Teste:** `smp.Unet("resnet34", encoder_weights="imagenet", classes=12).to(device)`. Os pesos do ImageNet (87,3 MB) foram baixados uma vez para o cache do Hugging Face e carregam depois sem internet. A rede tem 24,4 milhões de parâmetros.
+- **Teste da saída:** um lote do `train_loader` passou pela rede em modo de avaliação (`model.eval()` e `torch.no_grad()`).
+- **Resultado:** `torch.Size([8, 12, 512, 512])`, ou seja, 12 notas por pixel, uma por classe, para as 8 imagens do lote.
+
+### 19. Função de perda
+
+- **Teste:** `loss_fn(output, classes)` = `nn.CrossEntropyLoss()` + `smp.losses.DiceLoss(mode="multiclass")`, aplicada à saída da rede ainda não treinada (o lote do teste do modelo) e às classes do mesmo lote.
+- **Resultado:** **3,64**. É o valor esperado para uma rede que ainda chuta: a entropia cruzada fica por volta de ln(12) ≈ 2,5, um pouco acima porque a parte não treinada da rede não dá notas iguais para todas as classes, e o Dice fica perto de 1. Serve de referência para ver a perda cair no treino.
+
+### 20. Otimizador e passo de treino (decorar um lote)
+
+- **Teste:** otimizador `Adam(model.parameters(), lr=0.0001)` e 20 passos de treino (`zero_grad`, previsão, perda, `backward`, `step`) sempre com o mesmo lote de 8 recortes. Se a rede não conseguir nem decorar um lote, algo está mal ligado entre dados, rede, perda e otimizador.
+- **Resultado:** a perda caiu a cada passo, de **4,02 para 2,76**.
+  - O primeiro valor (4,02) é maior que o 3,64 medido antes porque, em modo de treino, o BatchNorm usa as estatísticas do próprio lote, e não as médias guardadas do modo de avaliação.
+  - O lote de 8 coube na GPU durante o treino: cerca de 5,5 GB em uso, de 8 GB.
+- Depois deste teste, o modelo e o otimizador precisam ser recriados antes do treino de verdade, porque a rede decorou o lote.
+
 ### Medição preliminar: carregar o conjunto de treino
 
 Feita fora do notebook, para planejar o próximo passo.

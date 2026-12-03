@@ -144,7 +144,7 @@ Na descida, a imagem encolhe pela metade a cada nível e o número de filtros cr
 - **Entrada em recortes de 512×512 da versão 10x.** As lâminas têm tamanhos diferentes, e cada lote de treino precisa de imagens do mesmo tamanho. Lâminas com menos de 512 pixels de lado são completadas com fundo (classe 0). O lado do recorte precisa ser múltiplo de 32, porque a imagem é dividida por 2 cinco vezes.
 - **Encoder pré-treinado.** A ResNet34 já aprendeu bordas e texturas em milhões de fotos. Com só 290 lâminas, começar disso é muito melhor do que treinar do zero. Ela é leve e cabe em uma GPU de 8 GB.
 - **Saída com 12 canais**, um por classe de tecido. Cada pixel recebe a classe com a nota mais alta.
-- **Função de perda: entropia cruzada + Dice.** Fundo e derme ocupam muito espaço, enquanto câncer e glândulas ocupam pouco. O Dice impede que a rede ignore as classes pequenas.
+- **Função de perda: entropia cruzada + Dice.** Fundo e derme ocupam muito espaço, enquanto câncer e glândulas ocupam pouco. O Dice impede que a rede ignore as classes pequenas. Detalhes e fontes em [Justificativas e fontes](#justificativas-e-fontes).
 - **Métrica: IoU por classe**, para mostrar o acerto em cada tecido em vez de um número geral que esconde os erros nas classes pequenas.
 
 ### Diferenças em relação à U-Net original (Ronneberger et al., 2015)
@@ -153,6 +153,59 @@ Na descida, a imagem encolhe pela metade a cada nível e o número de filtros cr
 - No original, a saída era menor que a entrada (572 → 388 pixels). Aqui ela sai do mesmo tamanho.
 - O original subia com convolução transposta. Aqui sobe com interpolação seguida de convolução.
 - Aqui há 5 reduções de tamanho, contra 4 no original.
+
+## Justificativas e fontes
+
+### Função de perda: entropia cruzada + Dice
+
+```python
+cross_entropy = nn.CrossEntropyLoss()
+dice = smp.losses.DiceLoss(mode="multiclass")
+perda = cross_entropy(saida, classes) + dice(saida, classes)
+```
+
+Por que essa combinação:
+
+- **Uma cobre a fraqueza da outra.** A entropia cruzada dá um sinal estável pixel a pixel desde o começo do treino, mas é dominada pelo fundo, que ocupa 59% dos pixels. O Dice mede a sobreposição classe a classe e não depende do tamanho da classe, mas sozinho é instável.
+- **Não tem parâmetros extras para ajustar.** As alternativas que também atacam o desbalanceamento acrescentam escolhas (pesos, γ, α e β).
+- **É a perda padrão da nnU-Net**, referência em segmentação médica: L_total = L_dice + L_CE (Isensee et al.).
+- **Conversa com a métrica.** Dice e IoU andam juntos (Dice = 2·IoU / (1 + IoU)), então melhorar o Dice melhora a IoU que reportamos.
+
+Alternativas consideradas:
+
+| Perda | Por que não foi a escolhida |
+| --- | --- |
+| Entropia cruzada sozinha | Dominada pelo fundo; as classes pequenas ficam em segundo plano. |
+| Entropia cruzada com pesos por classe | Os pesos precisam ser escolhidos. Com os folículos em 0,2% dos pixels, o peso deles fica enorme e o treino oscila. |
+| Focal | Acrescenta o parâmetro γ, que precisaria ser ajustado. |
+| Dice ou Jaccard (IoU) sozinhos | Instáveis, principalmente no começo do treino. |
+| Lovász | Otimiza a IoU diretamente, mas converge devagar desde o início; costuma ser usada para refinar uma rede já treinada. |
+| Tversky | Acrescenta dois parâmetros (α e β) para pesar falsos positivos e falsos negativos. |
+
+### Funções de ativação
+
+Não houve escolha a fazer: as ativações vêm da arquitetura, e foram conferidas dentro do modelo criado.
+
+| Onde | Ativação | Por quê |
+| --- | --- | --- |
+| Descida (ResNet34) | ReLU | Os pesos pré-treinados foram aprendidos com ReLU; trocar a ativação invalidaria o pré-treino. |
+| Subida (decoder) | ReLU | Padrão da biblioteca e da U-Net original. |
+| Saída | nenhuma (notas cruas, os *logits*) | A softmax é aplicada **dentro** das perdas. |
+
+- **A softmax não fica no modelo** (o padrão do `smp.Unet` é `activation=None`) porque a `nn.CrossEntropyLoss` espera as notas não normalizadas e aplica a softmax por conta própria, junto com o logaritmo, o que evita problemas numéricos. O `DiceLoss` faz o mesmo com `from_logits=True`. Uma softmax no modelo seria aplicada duas vezes e pioraria o treino sem dar erro.
+- **Na previsão**, a classe de cada pixel é o `argmax` das 12 notas. A softmax só é necessária para mostrar probabilidades, como num mapa de confiança da rede.
+
+### Fontes
+
+- Ronneberger, O.; Fischer, P.; Brox, T. (2015). *U-Net: Convolutional Networks for Biomedical Image Segmentation*. MICCAI. <https://arxiv.org/abs/1505.04597>
+  - ReLU: cada bloco tem duas convoluções 3×3, "each followed by a rectified linear unit (ReLU)".
+  - Softmax com entropia cruzada: "pixel-wise soft-max over the final feature map combined with the cross entropy loss function".
+- Isensee, F. et al. (2018). *nnU-Net: Self-adapting Framework for U-Net-Based Medical Image Segmentation*. <https://arxiv.org/abs/1809.10486>
+  - Perda de treino definida como L_total = L_dice + L_CE. A versão publicada é Isensee, F. et al. (2021), *nnU-Net: a self-configuring method for deep learning-based biomedical image segmentation*, Nature Methods.
+- Documentação do PyTorch, `nn.CrossEntropyLoss`: a entrada são as notas não normalizadas de cada classe. <https://pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html>
+- Documentação do `segmentation-models-pytorch`: `DiceLoss` (parâmetros `mode` e `from_logits`) e o padrão `activation=None` do `Unet`. <https://smp.readthedocs.io/en/latest/>
+
+Não encontramos qual perda os autores do dataset (Thomas et al., 2021) usaram.
 
 ## Salvar e carregar a rede treinada
 
