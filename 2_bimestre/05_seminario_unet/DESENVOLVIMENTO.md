@@ -152,8 +152,60 @@ A conferência faz o caminho de volta: `PALETA[classes]` reconstrói a máscara 
 
 ### 22. Uma época de treino (`train_one_epoch`)
 
-- **Teste:** `train_one_epoch(model, train_loader, optimizer, loss_fn, device)` com o modelo e o otimizador recriados do zero. A função percorre os 29 lotes, leva cada um para a GPU, faz o passo de treino e devolve a perda média da época.
-- **Resultado:** a época passou pelas 231 lâminas sem erro, em **8 segundos** (3,48 lotes por segundo), com perda média de **3,62**. A média inclui os primeiros lotes, quando a rede ainda chutava, por isso fica perto do valor inicial; a queda aparece de uma época para a outra.
+- **Teste:** `train_one_epoch(model, train_loader, optimizer, loss_fn, device)`. A função percorre os 29 lotes, leva cada um para a GPU, faz o passo de treino e devolve a perda média da época.
+- **Resultado:** a época passou pelas 231 lâminas sem erro, em **8 segundos** (3,48 lotes por segundo).
+
+### 23. Treino de 61 épocas
+
+- **Teste:** o modelo e o otimizador são criados juntos, no começo da célula do treino. O otimizador guarda referências aos pesos do modelo que existia quando ele foi criado. Criados juntos, o passo de treino com certeza atualiza a rede que está sendo treinada. A perda média é impressa a cada época.
+- **Resultado:** a perda média caiu de **3,04** na primeira época para **0,40** na 61ª:
+
+  | Época | 1    | 5    | 10   | 20   | 30   | 40   | 50   | 61   |
+  | ----- | ---- | ---- | ---- | ---- | ---- | ---- | ---- | ---- |
+  | Perda | 3,04 | 1,77 | 1,32 | 0,94 | 0,71 | 0,54 | 0,48 | 0,40 |
+
+  - A queda é mais forte nas primeiras épocas e vai ficando mais lenta.
+  - Há pequenas subidas de uma época para a outra, como de 0,92 para 0,94 entre as épocas 19 e 20, porque cada época sorteia recortes diferentes.
+  - No fim, a perda ainda caía um pouco.
+- O modelo treinado foi salvo em `modelo_unet_pele/`, que fica fora do Git.
+
+### 24. Validação e teste: IoU por classe
+
+- **Teste:** `validate(model, loader, loss_fn, device)`, escrita pelo João. A função prevê cada lâmina inteira, corta a previsão de volta ao tamanho original e soma interseção e união de cada classe em todas as lâminas do conjunto. O `test_loader` é igual ao `validation_loader`: mesma classe `SkinHistologyValidation`, lote de 1, sem embaralhar. Nenhum dos dois conjuntos foi usado no treino nem para escolher o modelo.
+- **Resultado:**
+
+  | Classe    | % dos pixels | IoU validação (28 lâminas) | IoU teste (31 lâminas) |
+  | --------- | ------------ | -------------------------- | ---------------------- |
+  | 0 BKG     | 58,6%        | 0,98                       | 0,98                   |
+  | 1 KER     | 2,1%         | 0,72                       | 0,65                   |
+  | 2 EPI     | 0,6%         | 0,58                       | 0,58                   |
+  | 3 PAP     | 1,7%         | 0,45                       | 0,50                   |
+  | 4 RET     | 19,9%        | 0,78                       | 0,85                   |
+  | 5 HYP     | 9,3%         | 0,69                       | 0,79                   |
+  | 6 GLD     | 0,4%         | 0,70                       | 0,70                   |
+  | 7 FOL     | 0,2%         | 0,17                       | 0,19                   |
+  | 8 INF     | 2,8%         | 0,50                       | 0,52                   |
+  | 9 BCC     | 1,1%         | 0,72                       | 0,60                   |
+  | 10 SCC    | 2,4%         | 0,72                       | 0,69                   |
+  | 11 IEC    | 1,0%         | 0,49                       | 0,59                   |
+  | **Média** |              | **0,63**                   | **0,64**               |
+  | Perda     |              | 0,58                       | 0,53                   |
+
+  - A validação e o teste dão resultados parecidos. Como nenhum dos dois foi usado no treino, os números valem como estimativa para lâminas novas.
+  - A perda nos dois conjuntos (0,53 a 0,58) fica acima da perda do fim do treino (0,40), uma diferença normal entre lâminas vistas e não vistas.
+  - O pior resultado é o dos folículos, a classe mais rara (0,2% dos pixels). A raridade sozinha não explica tudo: as glândulas (0,4%) chegam a 0,70.
+  - A derme papilar (0,45 a 0,50) é uma faixa estreita entre a epiderme e a derme reticular. Nas classes finas, qualquer erro na borda pesa muito no IoU.
+  - O fundo quase não erra (0,98): é a parte branca da lâmina, a mais fácil de separar.
+
+### 25. Figuras: curva da perda e previsões no teste
+
+- **Teste:** curva da perda das 61 épocas e, para três lâminas de teste (uma de cada câncer), a lâmina, a máscara real e a máscara prevista. A previsão é cortada ao tamanho original e pintada com a `PALETA`. O título mostra o IoU médio da lâmina. Tudo fica salvo em `figuras/`.
+- **Resultado:**
+  - `curva_perda.png`: a queda forte nas primeiras épocas e depois mais lenta, como na tabela do passo 23.
+  - `predicao_BCC_10.png` (IoU médio 0,51): os dois focos de BCC aparecem no lugar certo, com contorno parecido com o real. A hipoderme e a derme reticular também batem.
+  - `predicao_SCC_4.png` (IoU médio 0,41): a área de SCC e as ilhas de queratina dentro dela foram encontradas. Há confusão entre inflamação, glândulas e derme reticular, e uma pequena área marcada como IEC no topo, que não existe na máscara real.
+  - `predicao_IEC_37.png` (IoU médio 0,61): a faixa de IEC ao longo da epiderme foi encontrada.
+- O IoU médio de uma lâmina pesa igual todas as classes presentes nela. Por isso uma previsão que parece boa, como a da `BCC_10`, fica em 0,51: classes pequenas, como folículos e queratina, puxam a média para baixo.
 
 ### Medição preliminar: carregar o conjunto de treino
 

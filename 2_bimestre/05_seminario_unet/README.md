@@ -27,10 +27,10 @@ Montada a partir dos metadados oficiais do DOI. O registro lista Simon Thomas du
 - Imagens em TIF (RGB, comprimidas em LZW) e máscaras em PNG (RGB, uma cor por classe), marcadas à mão em 12 classes. Uma exceção: a imagem da lâmina `BCC_3` vem com 4 canais (RGBA), com a transparência em 255 em todos os pixels. O canal extra não carrega informação e é descartado na leitura (`[..., :3]`). A legenda de cores está em `data/12_class_Palette.tif`.
 - A divisão em treino, validação e teste já vem pronta, separada por lâmina, e é a mesma usada no artigo original: 231 lâminas de treino (`data/train_files.txt`), 28 de validação (`data/validation_files.txt`) e 31 de teste (`data/test_files.txt`).
 
-Estrutura depois de extrair (só as pastas usadas no projeto):
+O notebook lê os dados de `dados/`, dentro desta pasta. É a pasta `data/` do download, renomeada e só com as partes usadas no projeto:
 
 ```text
-data/
+dados/
 ├── 10x/
 │   ├── Images/   BCC_1.tif, SCC_33.tif, ...
 │   └── Masks/    BCC_1.png, SCC_33.png, ...
@@ -54,7 +54,7 @@ As imagens vêm em quatro resoluções (tamanho mediano das lâminas):
 Usamos a **10x**:
 
 - As máscaras são marcadas em regiões grandes, não célula por célula. O detalhe extra da 5x não ajuda a rede a acertar essas máscaras.
-- A 10x treina cerca de 4 vezes mais rápido que a 5x, o que deixa tempo para o Optuna.
+- A 10x treina cerca de 4 vezes mais rápido que a 5x. Uma época de treino leva cerca de 8 segundos numa RTX 4060 Ti.
 - Na 10x, um recorte de 512×512 cobre cerca de 3,4 mm de tecido (1 pixel ≈ 6,7 µm). Esse contexto ajuda a distinguir os três tipos de carcinoma.
 
 As pastas `1x`, `2x`, `5x` e `MarginData` não são usadas e podem ser apagadas para liberar espaço.
@@ -89,7 +89,7 @@ Cada cor da máscara vira um número de classe antes do treino. A conversão nã
 - Uso permitido apenas para fins não comerciais.
 - É obrigatório citar o dataset com a citação completa que aparece na página do UQ eSpace. Ela vai no slide de fontes.
 - A licença não trata de redistribuição. Não subir o dataset no Classroom nem no GitHub: enviar só o código, a indicação de onde baixar e as imagens de resultado.
-- Extrair os dados **fora do repositório** (por exemplo, em `~/dados/histologia_pele`). O download tem mais de 10 GB, e assim não há risco de ele ir parar no git.
+- O download tem mais de 10 GB. Extrair **fora do repositório** e copiar para `dados/` só o que o notebook usa (estrutura em [Conteúdo](#conteúdo)). A pasta `dados/` está no `.gitignore` e não vai para o git.
 
 ## Dependências
 
@@ -101,8 +101,8 @@ Cada cor da máscara vira um número de classe antes do treino. A conversão nã
 | `imagecodecs` | Descompactar os TIF, que estão comprimidos em LZW. Sem ele, o `scikit-image` não consegue abri-los. |
 | `matplotlib` | Mostrar lado a lado a lâmina, a máscara real e a máscara prevista. |
 | `ipykernel` | Rodar os notebooks no VS Code usando o ambiente do uv. |
-| `optuna` | Buscar automaticamente os melhores hiperparâmetros de treino. |
-| `plotly` | Gerar os gráficos do Optuna (histórico das tentativas e importância de cada hiperparâmetro). |
+| `optuna` | Buscar automaticamente os melhores hiperparâmetros de treino. Não é usado no notebook final; ver [Trabalho futuro](#trabalho-futuro-otimização-dos-hiperparâmetros-optuna). |
+| `plotly` | Gerar os gráficos do Optuna (histórico das tentativas e importância de cada hiperparâmetro). Também ficou para o trabalho futuro. |
 | `tqdm` | Barra de progresso nos laços demorados, como a carga das lâminas. |
 | `ipywidgets` | Permite ao `tqdm.auto` desenhar a barra gráfica dentro do notebook. |
 
@@ -153,6 +153,29 @@ Na descida, a imagem encolhe pela metade a cada nível e o número de filtros cr
 - No original, a saída era menor que a entrada (572 → 388 pixels). Aqui ela sai do mesmo tamanho.
 - O original subia com convolução transposta. Aqui sobe com interpolação seguida de convolução.
 - Aqui há 5 reduções de tamanho, contra 4 no original.
+
+## Treino e resultados
+
+| Item | Valor |
+| --- | --- |
+| Otimizador | Adam, taxa de aprendizado 1e-4 |
+| Lote | 8 recortes de 512×512, embaralhados. Cada época sorteia um recorte novo de cada uma das 231 lâminas de treino (29 lotes). |
+| Épocas | 61, sem parada antecipada. O modelo salvo é o da última época. |
+| Tempo | cerca de 8 segundos por época numa RTX 4060 Ti (8 GB) |
+
+- **Avaliação na lâmina inteira.** Na validação e no teste não há recorte. Cada lâmina é completada com fundo até o próximo múltiplo de 32, passa inteira pela rede, e a previsão é cortada de volta ao tamanho original. O IoU de cada classe soma interseção e união de todas as lâminas do conjunto.
+- **Validação e teste ficaram fora do treino.** Nenhum dos dois foi usado para treinar nem para escolher o modelo, então os números valem como estimativa para lâminas novas.
+
+| Conjunto | Lâminas | IoU médio (12 classes) | Perda |
+| --- | --- | --- | --- |
+| Validação | 28 | 0,63 | 0,58 |
+| Teste | 31 | 0,64 | 0,53 |
+
+- **Melhores classes:** fundo (0,98 nos dois conjuntos) e derme reticular (0,78 na validação, 0,85 no teste).
+- **Cânceres** (validação / teste): BCC 0,72 / 0,60, SCC 0,72 / 0,69 e IEC 0,49 / 0,59.
+- **Pior classe:** folículos (0,17 / 0,19), a mais rara, com 0,2% dos pixels.
+
+A tabela completa por classe está no passo 24 do [DESENVOLVIMENTO.md](DESENVOLVIMENTO.md). A curva da perda e exemplos de previsão (lâmina, máscara real e máscara prevista) estão em `figuras/`.
 
 ## Justificativas e fontes
 
@@ -215,20 +238,22 @@ Para a demo não precisar treinar a rede de novo:
 # no fim do treino
 model.save_pretrained("modelo_unet_pele")
 
-# no notebook da demo
-import segmentation_models_pytorch as smp
-model = smp.from_pretrained("modelo_unet_pele")
-model.eval()
+# para usar a rede já treinada
+model = smp.from_pretrained("modelo_unet_pele").to(device)
 ```
 
 A pasta salva guarda a arquitetura (`config.json`) e os pesos aprendidos (`model.safetensors`). O `from_pretrained` recria a rede já treinada.
 
-- **Salvar o melhor modelo, não só o último:** durante o treino, salvar sempre que o IoU na validação melhorar.
+Na demo, o notebook roda de cima para baixo pulando duas células: a do treino e a da curva da perda, que usa a `loss_list` criada no treino. A rede carregada com `from_pretrained` serve para a avaliação e para as figuras.
+
+- **O modelo salvo é o da última época.** Não houve escolha do melhor modelo pela validação.
 - **Não versionar os pesos no git:** o arquivo fica perto de 100 MB, e o GitHub recusa arquivos acima disso. Enviar pelo Classroom ou pelo Drive.
 - **A demo roda sem GPU:** o modelo carrega na CPU por padrão; só fica mais lento.
 - **Em outro computador, rodar a demo uma vez antes, com internet:** ao recriar a rede, a biblioteca baixa os pesos do ImageNet do encoder na primeira vez.
 
-## Otimização dos hiperparâmetros (Optuna)
+## Trabalho futuro: otimização dos hiperparâmetros (Optuna)
+
+Planejado, mas não feito: não houve tempo antes da entrega. O treino usou valores fixos (Adam com taxa de aprendizado 1e-4 e lote de 8). O plano fica registrado como próximo passo.
 
 Mesma abordagem do projeto [`autotuning_cnn`](https://github.com/DaviMacielCavalcante/autotuning_cnn): 20 tentativas com `TPESampler` + `MedianPruner` e objetivo `min(val_loss)`.
 
@@ -257,9 +282,9 @@ Entre uma tentativa e outra, liberar a GPU com `del model` e `torch.cuda.empty_c
 
 ### Cuidados (lições do `autotuning_cnn`)
 
-- **Embaralhar os recortes.** Os recortes saem de cada lâmina em sequência e ficam agrupados, o mesmo cenário do esquecimento catastrófico do projeto anterior (§30i do `APRENDIZADO.md`). Usar `DataLoader(shuffle=True)` e conferir.
-- **BatchNorm com batch pequeno.** Com recortes de 512×512 numa GPU de 8 GB, o batch vai ser pequeno, e o BatchNorm fica instável (§25). Por isso o batch e o tipo de normalização estão no espaço de busca.
+- **Embaralhar os recortes,** para evitar o esquecimento catastrófico do projeto anterior (§30i do `APRENDIZADO.md`). O `DataLoader` do treino já usa `shuffle=True`.
+- **BatchNorm com batch pequeno.** O lote de 8 recortes de 512×512 coube na GPU de 8 GB, mas é pequeno para o BatchNorm, que fica instável (§25). Por isso o batch e o tipo de normalização estão no espaço de busca.
 - **Não ajustar o peso entre entropia cruzada e Dice.** Se a composição da loss mudar entre tentativas, o `val_loss` deixa de ser comparável.
 - **Comparação justa.** U-Net padrão contra a vencedora do Optuna, 3 execuções de cada, com o mesmo critério de parada (§31 e §30b).
 - **Separar por lâmina.** Recortes da mesma lâmina nunca podem cair no treino e na validação ao mesmo tempo, senão o resultado sai inflado. Usar a divisão que vem com o dataset, que já é por lâmina.
-- **Ordem.** Primeiro a U-Net padrão treinando e salva; depois o Optuna, com as imagens reduzidas e poucas épocas por tentativa.
+- **Ordem.** A U-Net padrão já está treinada e salva. O Optuna viria depois, com as imagens reduzidas e poucas épocas por tentativa.

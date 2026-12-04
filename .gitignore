@@ -7,7 +7,7 @@ __pycache__/
 
 dados/
 
-modelo_unet_pele/
+modelo_unet_pele*/
 
 # C extensions
 *.so
