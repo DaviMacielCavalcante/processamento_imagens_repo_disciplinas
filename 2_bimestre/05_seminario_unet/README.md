@@ -25,7 +25,7 @@ Montada a partir dos metadados oficiais do DOI. O registro lista Simon Thomas du
 
 - 290 lâminas de pele coradas com H&E: carcinoma basocelular (140), espinocelular (60) e intraepidérmico (90).
 - Imagens em TIF (RGB, comprimidas em LZW) e máscaras em PNG (RGB, uma cor por classe), marcadas à mão em 12 classes. Uma exceção: a imagem da lâmina `BCC_3` vem com 4 canais (RGBA), com a transparência em 255 em todos os pixels. O canal extra não carrega informação e é descartado na leitura (`[..., :3]`). A legenda de cores está em `data/12_class_Palette.tif`.
-- A divisão em treino, validação e teste já vem pronta, separada por lâmina, e é a mesma usada no artigo original: 231 lâminas de treino (`data/train_files.txt`), 28 de validação (`data/validation_files.txt`) e 31 de teste (`data/test_files.txt`).
+- O notebook usa as listas fornecidas com o dataset. Nos arquivos locais, há 231 lâminas de treino (`train_files.txt`), 28 de validação (`validation_files.txt`) e 31 de teste (`test_files.txt`). Os três conjuntos têm IDs de lâmina distintos.
 
 O notebook lê os dados de `dados/`, dentro desta pasta. É a pasta `data/` do download, renomeada e só com as partes usadas no projeto:
 
@@ -42,6 +42,8 @@ dados/
 
 ### Versão usada: 10x
 
+As lâminas foram digitalizadas com aumento óptico de 10×. Os nomes das pastas indicam o fator de redução digital em relação à imagem original. A pasta `10x` reduz cada lado por um fator de 10. [Artigo do dataset](https://pmc.ncbi.nlm.nih.gov/articles/PMC8627989/)
+
 As imagens vêm em quatro resoluções (tamanho mediano das lâminas):
 
 | Versão | Tamanho típico (altura × largura) | Espaço em disco |
@@ -53,7 +55,7 @@ As imagens vêm em quatro resoluções (tamanho mediano das lâminas):
 
 Usamos a **10x**:
 
-- As máscaras são marcadas em regiões grandes, não célula por célula. O detalhe extra da 5x não ajuda a rede a acertar essas máscaras.
+- As máscaras contornam regiões do tecido. A versão reduzida preserva o contexto dessas regiões e diminui o custo do treino.
 - A 10x treina cerca de 4 vezes mais rápido que a 5x. Uma época de treino leva cerca de 8 segundos numa RTX 4060 Ti.
 - Na 10x, um recorte de 512×512 cobre cerca de 3,4 mm de tecido (1 pixel ≈ 6,7 µm). Esse contexto ajuda a distinguir os três tipos de carcinoma.
 
@@ -61,7 +63,7 @@ As pastas `1x`, `2x`, `5x` e `MarginData` não são usadas e podem ser apagadas 
 
 ### Classes
 
-Cada cor da máscara vira um número de classe antes do treino. A conversão não cria rótulos novos: ela só traduz o mesmo rótulo de cor para número, como consultar a legenda de um mapa. A numeração é nossa: fundo primeiro, depois as camadas da pele de cima para baixo, as estruturas e os cânceres. A porcentagem é a fração dos pixels das máscaras 10x.
+Cada cor da máscara vira um número de classe antes do treino. O fundo vem primeiro, seguido pelas camadas da pele, outras estruturas e os três carcinomas. As porcentagens foram conferidas sobre os 360.954.081 pixels das 290 máscaras 10x, atribuindo a cada pixel a cor mais próxima da paleta, como no notebook.
 
 | Nº | Classe | Sigla | Cor (RGB) | % dos pixels |
 | --- | --- | --- | --- | --- |
@@ -69,7 +71,7 @@ Cada cor da máscara vira um número de classe antes do treino. A conversão nã
 | 1 | Queratina | KER | 248, 123, 168 | 2,1% |
 | 2 | Epiderme | EPI | 73, 0, 106 | 0,6% |
 | 3 | Derme papilar | PAP | 236, 85, 157 | 1,7% |
-| 4 | Derme reticular | RET | 181, 9, 130 | 19,9% |
+| 4 | Derme reticular | RET | 181, 9, 130 | 19,8% |
 | 5 | Hipoderme | HYP | 254, 246, 242 | 9,3% |
 | 6 | Glândulas | GLD | 108, 0, 115 | 0,4% |
 | 7 | Folículos pilosos | FOL | 216, 47, 148 | 0,2% |
@@ -142,9 +144,9 @@ Na descida, a imagem encolhe pela metade a cada nível e o número de filtros cr
 ### Escolhas
 
 - **Entrada em recortes de 512×512 da versão 10x.** As lâminas têm tamanhos diferentes, e cada lote de treino precisa de imagens do mesmo tamanho. Lâminas com menos de 512 pixels de lado são completadas com fundo (classe 0). O lado do recorte precisa ser múltiplo de 32, porque a imagem é dividida por 2 cinco vezes.
-- **Encoder pré-treinado.** A ResNet34 já aprendeu bordas e texturas em milhões de fotos. Com só 290 lâminas, começar disso é muito melhor do que treinar do zero. Ela é leve e cabe em uma GPU de 8 GB.
-- **Saída com 12 canais**, um por classe de tecido. Cada pixel recebe a classe com a nota mais alta.
-- **Função de perda: entropia cruzada + Dice.** Fundo e derme ocupam muito espaço, enquanto câncer e glândulas ocupam pouco. O Dice impede que a rede ignore as classes pequenas. Detalhes e fontes em [Justificativas e fontes](#justificativas-e-fontes).
+- **Encoder pré-treinado.** Os pesos do ImageNet fornecem filtros iniciais de bordas e texturas. A configuração de treino usada coube em uma GPU de 8 GB.
+- **Saída com 12 canais de logits**, um por classe, incluindo o fundo. Cada pixel recebe a classe com a nota mais alta.
+- **Entropia cruzada + Dice.** A primeira compara as classes pixel a pixel. O segundo dá ao treino um sinal de sobreposição por classe. Detalhes e fontes em [Justificativas e fontes](#justificativas-e-fontes).
 - **Métrica: IoU por classe**, para mostrar o acerto em cada tecido em vez de um número geral que esconde os erros nas classes pequenas.
 
 ### Diferenças em relação à U-Net original (Ronneberger et al., 2015)
@@ -159,23 +161,25 @@ Na descida, a imagem encolhe pela metade a cada nível e o número de filtros cr
 | Item | Valor |
 | --- | --- |
 | Otimizador | Adam, taxa de aprendizado 1e-4 |
-| Lote | 8 recortes de 512×512, embaralhados. Cada época sorteia um recorte novo de cada uma das 231 lâminas de treino (29 lotes). |
-| Épocas | 61, sem parada antecipada. O modelo salvo é o da última época. |
-| Tempo | cerca de 8 segundos por época numa RTX 4060 Ti (8 GB) |
+| Lote | Até 8 recortes de 512×512. A cada época, o carregador embaralha as 231 lâminas e sorteia um recorte de cada uma (29 lotes). |
+| Sementes | 9, 23 e 69. Cada uma inicializa uma nova U-Net e um novo otimizador. |
+| Épocas | 61 por semente. Os pesos salvos são os da última época de cada rodada. |
 
-- **Avaliação na lâmina inteira.** Na validação e no teste não há recorte. Cada lâmina é completada com fundo até o próximo múltiplo de 32, passa inteira pela rede, e a previsão é cortada de volta ao tamanho original. O IoU de cada classe soma interseção e união de todas as lâminas do conjunto.
-- **Validação e teste ficaram fora do treino.** Nenhum dos dois foi usado para treinar nem para escolher o modelo, então os números valem como estimativa para lâminas novas.
+- **Avaliação na lâmina inteira.** Cada imagem 10x é preenchida até múltiplos de 32 e passa inteira pela rede. Os logits e a máscara são recortados de volta antes de medir a perda e a IoU. Para cada classe, a IoU divide a interseção pela união acumuladas sobre todas as lâminas do conjunto. O mIoU é a média das classes com união positiva, incluindo o fundo quando presente. A perda é a média por lâmina.
+- **Validação e teste após o treino.** Os pesos finais são definidos pelo número fixo de épocas. As três rodadas usam a mesma divisão de lâminas, e o desvio entre sementes descreve a variação observada nesse protocolo.
 
-| Conjunto | Lâminas | IoU médio (12 classes) | Perda |
-| --- | --- | --- | --- |
-| Validação | 28 | 0,63 | 0,58 |
-| Teste | 31 | 0,64 | 0,53 |
+Os três modelos arquivados foram reavaliados nas mesmas divisões. Os valores abaixo são média ± desvio padrão amostral das três sementes.
 
-- **Melhores classes:** fundo (0,98 nos dois conjuntos) e derme reticular (0,78 na validação, 0,85 no teste).
-- **Cânceres** (validação / teste): BCC 0,72 / 0,60, SCC 0,72 / 0,69 e IEC 0,49 / 0,59.
-- **Pior classe:** folículos (0,17 / 0,19), a mais rara, com 0,2% dos pixels.
+| Conjunto | Lâminas | mIoU | Perda |
+| --- | ---: | ---: | ---: |
+| Validação | 28 | 0,607 ± 0,023 | 0,576 ± 0,035 |
+| Teste | 31 | 0,623 ± 0,025 | 0,544 ± 0,038 |
 
-A tabela completa por classe está no passo 24 do [DESENVOLVIMENTO.md](DESENVOLVIMENTO.md). A curva da perda e exemplos de previsão (lâmina, máscara real e máscara prevista) estão em `figuras/`.
+No teste, o fundo teve IoU de 0,983 ± 0,001 e a derme reticular de 0,837 ± 0,005. Entre os carcinomas, os valores foram 0,585 ± 0,056 para BCC, 0,647 ± 0,028 para SCC e 0,474 ± 0,130 para IEC. Folículos obtiveram 0,231 ± 0,197.
+
+As sementes 9 e 23 arredondam para o mesmo mIoU no teste (0,608). Na classe de folículos, obtiveram 0,347 e 0,004, respectivamente.
+
+A [tabela completa e a origem das métricas](DESENVOLVIMENTO.md#experimento-com-três-sementes) estão no registro de desenvolvimento. O pacote de resultados traz a curva das três sementes e os exemplos de previsão de BCC_10, SCC_4 e IEC_37.
 
 ## Justificativas e fontes
 
@@ -189,10 +193,10 @@ perda = cross_entropy(saida, classes) + dice(saida, classes)
 
 Por que essa combinação:
 
-- **Uma cobre a fraqueza da outra.** A entropia cruzada dá um sinal estável pixel a pixel desde o começo do treino, mas é dominada pelo fundo, que ocupa 59% dos pixels. O Dice mede a sobreposição classe a classe e não depende do tamanho da classe, mas sozinho é instável.
+- **Sobreposição e classificação por pixel.** A entropia cruzada dá um sinal pixel a pixel, em um conjunto no qual o fundo ocupa 58,6% dos pixels. O Dice multiclasse acrescenta uma medida normalizada de sobreposição por classe.
 - **Não tem parâmetros extras para ajustar.** As alternativas que também atacam o desbalanceamento acrescentam escolhas (pesos, γ, α e β).
 - **É a perda padrão da nnU-Net**, referência em segmentação médica: L_total = L_dice + L_CE (Isensee et al.).
-- **Conversa com a métrica.** Dice e IoU andam juntos (Dice = 2·IoU / (1 + IoU)), então melhorar o Dice melhora a IoU que reportamos.
+- **Relação com a métrica.** Para um mesmo par de máscaras binárias, Dice = 2·IoU / (1 + IoU). A perda usa predições contínuas durante o treino, e a IoU do relatório usa as classes após o `argmax`.
 
 Alternativas consideradas:
 
@@ -232,24 +236,18 @@ Não encontramos qual perda os autores do dataset (Thomas et al., 2021) usaram.
 
 ## Salvar e carregar a rede treinada
 
-Para a demo não precisar treinar a rede de novo:
+Execute o [notebook](unet.ipynb) de cima para baixo com o kernel na pasta do seminário. `TRAIN = True` treina os três modelos. Para a demonstração, extraia só as pastas dos modelos na pasta do seminário e defina `TRAIN = False` na célula de configuração.
 
-```python
-# no fim do treino
-model.save_pretrained("modelo_unet_pele")
-
-# para usar a rede já treinada
-model = smp.from_pretrained("modelo_unet_pele").to(device)
+```bash
+tar -xzf modelo_e_imagens_trabalho_claudio.tar.gz \
+  modelo_unet_pele_seed9/ modelo_unet_pele_seed23/ modelo_unet_pele_seed69/
 ```
 
-A pasta salva guarda a arquitetura (`config.json`) e os pesos aprendidos (`model.safetensors`). O `from_pretrained` recria a rede já treinada.
+Cada pasta guarda a configuração (`config.json`), os pesos (`model.safetensors`) e as 61 perdas de treino (`loss.json`). Com `TRAIN = False`, o notebook carrega os três modelos, lê as listas e imagens em `dados/`, avalia validação e teste, gera as figuras e grava `resultados_seeds.json`.
 
-Na demo, o notebook roda de cima para baixo pulando duas células: a do treino e a da curva da perda, que usa a `loss_list` criada no treino. A rede carregada com `from_pretrained` serve para a avaliação e para as figuras.
-
-- **O modelo salvo é o da última época.** Não houve escolha do melhor modelo pela validação.
-- **Não versionar os pesos no git:** o arquivo fica perto de 100 MB, e o GitHub recusa arquivos acima disso. Enviar pelo Classroom ou pelo Drive.
-- **A demo roda sem GPU:** o modelo carrega na CPU por padrão; só fica mais lento.
-- **Em outro computador, rodar a demo uma vez antes, com internet:** ao recriar a rede, a biblioteca baixa os pesos do ImageNet do encoder na primeira vez.
+- O notebook seleciona a GPU quando há CUDA e usa a CPU nas demais máquinas.
+- A implementação atual consulta a configuração e a normalização ImageNet da ResNet34. Na primeira execução em uma máquina sem cache, prepare a demonstração com acesso ao Hugging Face.
+- Os pesos ficam fora do Git. O pacote de resultados contém os três modelos e as figuras.
 
 ## Trabalho futuro: otimização dos hiperparâmetros (Optuna)
 

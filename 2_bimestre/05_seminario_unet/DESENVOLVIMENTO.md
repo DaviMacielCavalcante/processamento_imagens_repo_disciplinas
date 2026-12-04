@@ -2,6 +2,8 @@
 
 Registro das verificações que deram certo durante o desenvolvimento do notebook. As decisões de projeto e as informações do dataset estão no [README.md](README.md).
 
+Os passos 23 a 25 registram a rodada preliminar de um modelo. A seção [Experimento com três sementes](#experimento-com-três-sementes) traz os pesos e resultados do experimento atual.
+
 ## 27/11/2026
 
 ### 1. GPU
@@ -216,3 +218,64 @@ Feita fora do notebook, para planejar o próximo passo.
   - cerca de **87 segundos**, a maior parte na conversão das máscaras;
   - cerca de **1,1 GB** de RAM (843 MB de imagens e 281 MB de mapas de classe);
   - todas as imagens têm a mesma altura e largura das suas máscaras.
+
+## Experimento com três sementes
+
+O pacote `modelo_e_imagens_trabalho_claudio.tar.gz` contém os checkpoints finais das sementes 9, 23 e 69, seus históricos de perda, a curva conjunta e as previsões de três lâminas por semente. Também inclui as figuras da rodada preliminar na raiz de `figuras/`. No pacote, as figuras do experimento atual estão em `figuras/seed9/`, `figuras/seed23/` e `figuras/seed69/`.
+
+### Perda de treino
+
+As perdas abaixo vêm dos arquivos `loss.json` do pacote. Cada arquivo contém 61 épocas. O gráfico mostra a queda da perda nas três rodadas, com pequenas oscilações entre épocas.
+
+| Semente | Época 1 | Época 10 | Época 30 | Época 61 |
+| --- | ---: | ---: | ---: | ---: |
+| 9 | 2,6406 | 1,2616 | 0,6445 | 0,4210 |
+| 23 | 3,0244 | 1,3810 | 0,7558 | 0,4397 |
+| 69 | 2,5073 | 1,1556 | 0,6843 | 0,3670 |
+
+No pacote, o gráfico está em `figuras/curvas_perda_seeds.png`.
+
+### Avaliação na validação e no teste
+
+Como o pacote veio sem `resultados_seeds.json`, as métricas a seguir foram recalculadas em CPU com a função `validate` do notebook, usando os pesos arquivados e as 28 lâminas de validação e 31 de teste. No ambiente sem cache do Hugging Face, a avaliação recuperou os parâmetros de normalização ImageNet da ResNet34 pelo TorchVision. A rede foi inicializada com `encoder_weights=None` nas cópias temporárias da configuração e recebeu todos os pesos treinados do checkpoint.
+
+| Semente | mIoU validação | Perda validação | mIoU teste | Perda teste |
+| --- | ---: | ---: | ---: | ---: |
+| 9 | 0,588 | 0,613 | 0,608 | 0,578 |
+| 23 | 0,600 | 0,571 | 0,608 | 0,550 |
+| 69 | 0,632 | 0,543 | 0,651 | 0,503 |
+| **Média ± desvio padrão** | 0,607 ± 0,023 | 0,576 ± 0,035 | 0,623 ± 0,025 | 0,544 ± 0,038 |
+
+| Classe | IoU validação, média ± desvio padrão | IoU teste, média ± desvio padrão |
+| --- | ---: | ---: |
+| Fundo (BKG) | 0,985 ± 0,000 | 0,983 ± 0,001 |
+| Queratina (KER) | 0,697 ± 0,030 | 0,645 ± 0,018 |
+| Epiderme (EPI) | 0,565 ± 0,026 | 0,571 ± 0,029 |
+| Derme papilar (PAP) | 0,473 ± 0,031 | 0,500 ± 0,001 |
+| Derme reticular (RET) | 0,782 ± 0,013 | 0,837 ± 0,005 |
+| Hipoderme (HYP) | 0,695 ± 0,014 | 0,773 ± 0,009 |
+| Glândulas (GLD) | 0,607 ± 0,044 | 0,681 ± 0,015 |
+| Folículos (FOL) | 0,084 ± 0,085 | 0,231 ± 0,197 |
+| Inflamação (INF) | 0,527 ± 0,015 | 0,543 ± 0,017 |
+| Basocelular (BCC) | 0,717 ± 0,044 | 0,585 ± 0,056 |
+| Espinocelular (SCC) | 0,706 ± 0,011 | 0,647 ± 0,028 |
+| Intraepidérmico (IEC) | 0,442 ± 0,054 | 0,474 ± 0,130 |
+
+O desvio padrão é amostral, com três sementes sobre as mesmas divisões.
+
+### Exemplos do conjunto de teste
+
+Os valores vêm dos títulos das figuras originais. Cada linha descreve o **mIoU de uma lâmina**, calculado sobre as classes com união positiva na referência ou na previsão. A tabela anterior usa a IoU por classe acumulada em todas as lâminas.
+
+| Lâmina | Semente 9 | Semente 23 | Semente 69 |
+| --- | ---: | ---: | ---: |
+| `BCC_10` | 0,60 | 0,66 | 0,55 |
+| `SCC_4` | 0,37 | 0,39 | 0,41 |
+| `IEC_37` | 0,54 | 0,55 | 0,53 |
+
+Na semente 9, a imagem `BCC_10` mostra focos em ciano em regiões semelhantes nas duas máscaras. Em `SCC_4`, a previsão localiza a maior região verde, com diferenças em regiões internas e nas bordas. Em `IEC_37`, a região salmão acompanha a faixa anotada perto da borda com diferenças na largura e na continuidade. São exemplos qualitativos, uma lâmina por tipo de carcinoma.
+
+### Próximos passos
+
+- [ ] Medir a validação ao longo das épocas e comparar a escolha pelo mIoU com os pesos da época 61.
+- [ ] Avaliar mais casos das classes menos representadas e verificar o desempenho em lâminas de outra origem.
